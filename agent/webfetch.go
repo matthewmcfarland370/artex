@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/url"
 
 	"github.com/Autumn-27/artex/egress"
@@ -40,7 +41,24 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 			}
 			return SandboxEgressPolicy(ctx)
 		}
-		dialer = sandboxScopeDialContextDynamic("WebFetch", policyFn, dialer)
+		pinnedDialer := dialer
+		scopedDialer := sandboxScopeDialContextDynamic("WebFetch", policyFn, pinnedDialer)
+		dialer = scopedDialer
+		// The recording proxy runs in this process. Check the requested URL and
+		// every redirect against the task policy, but do not treat the loopback
+		// connection to that proxy as a target IP. Only the exact recorder
+		// address is exempt; all other connections retain the sandbox check.
+		if caCert != "" {
+			if proxyURL, err := url.Parse(proxy); err == nil && proxyURL.Hostname() == "127.0.0.1" && proxyURL.Port() != "" {
+				proxyAddr := net.JoinHostPort("127.0.0.1", proxyURL.Port())
+				dialer = func(callCtx context.Context, network, addr string) (net.Conn, error) {
+					if addr == proxyAddr {
+						return pinnedDialer(callCtx, network, addr)
+					}
+					return scopedDialer(callCtx, network, addr)
+				}
+			}
+		}
 		checkRedirect = sandboxRedirectCheckDynamic(policyFn, checkRedirect)
 		disableDirect = true
 	}
