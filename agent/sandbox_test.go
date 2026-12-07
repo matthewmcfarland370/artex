@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,5 +71,38 @@ func TestSandboxWebFetchBlocksNonScopeIP(t *testing.T) {
 	}
 	if resOK.IsError || !strings.Contains(resOK.Flatten(), "LOCAL_CANARY_BODY") {
 		t.Fatalf("expected scoped WebFetch to succeed, got isError=%v text=%q", resOK.IsError, resOK.Flatten())
+	}
+}
+
+func TestSandboxWebFetchThroughLocalRecordingProxy(t *testing.T) {
+	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired})
+	t.Cleanup(func() { SetSandboxExecutor(nil) })
+
+	hits := 0
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte("PROXY_CANARY_BODY"))
+	}))
+	t.Cleanup(proxy.Close)
+	certServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(certServer.Close)
+	caFile := filepath.Join(t.TempDir(), "recording-ca.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certServer.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := WithSandboxRunInfo(t.Context(), SandboxRunInfo{TaskID: "proxy-scope", ScopeCIDRs: []string{"1.1.1.1/32"}})
+	wf := withWebFetch(ctx, nil, proxy.URL, caFile)[0]
+	call := func(rawURL string) (actool.Result, error) {
+		raw, _ := json.Marshal(map[string]string{"url": rawURL})
+		return wf.Call(ctx, raw, &actool.ToolContext{})
+	}
+	allowed, err := call("http://1.1.1.1/")
+	if err != nil || allowed.IsError || !strings.Contains(allowed.Flatten(), "PROXY_CANARY_BODY") || hits != 1 {
+		t.Fatalf("approved target through recorder: err=%v result=%q hits=%d", err, allowed.Flatten(), hits)
+	}
+	blocked, err := call("http://8.8.8.8/")
+	if err != nil || !blocked.IsError || !strings.Contains(blocked.Flatten(), "sandbox WebFetch blocked") || hits != 1 {
+		t.Fatalf("out-of-scope target reached recorder: err=%v result=%q hits=%d", err, blocked.Flatten(), hits)
 	}
 }

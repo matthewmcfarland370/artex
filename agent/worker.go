@@ -365,7 +365,7 @@ func artifactSpec(dir string) string {
 // — no manual mkdir, no cross-worker name collisions.
 func workerArtifactSpec(runDir string) string {
 	dir := promptWorkDir(runDir)
-	return "\n\n**Intermediate artifact output rules**: all intermediate artifacts — scripts, payloads, captured response bodies, temporary data — **must be written to this intent's dedicated work directory " + dir + "** (already created automatically and set as your current working directory; just write with relative paths — no manual mkdir needed) — **do NOT write to /tmp, do NOT use other absolute paths, and do NOT invent paths under /app**."
+	return "\n\n**Intermediate artifact output rules**: all intermediate artifacts — scripts, payloads, captured response bodies, temporary data — **must be written to this intent's dedicated work directory " + dir + "** (already created automatically and set as your current working directory; use relative paths with both shell commands and file tools — no manual mkdir needed). In sandbox mode, " + dir + " is the shell container path; file tools resolve paths in the server's corresponding task directory, so do not pass the container path to LS, Read, Write, Edit, Glob, or Grep. **Do NOT write to /tmp, do NOT use other absolute paths, and do NOT invent paths under /app**."
 }
 
 // mainRunDirName is the run directory of a task's main agent and planner.
@@ -694,7 +694,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
+	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done. For a multi-surface intent, reading the homepage alone is reconnaissance, not completion: inspect at least one distinct relevant surface or record the exact blocker. Do not infer that an endpoint is absent solely because it is missing from page markup."
 	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
 	// decides the wrap-up prompt (see taskclock.go).
