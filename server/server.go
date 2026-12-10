@@ -2410,6 +2410,11 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// Scope approval can unblock a task whose planner is waiting on sandbox
+	// egress. Refresh its recovery state now instead of waiting for a heartbeat.
+	if s.engine != nil && !isTerminalStatus(t.lifecycleSnapshot().Status) {
+		s.engine.ResumePlanning(t)
+	}
 	writeJSON(w, 200, ts)
 }
 

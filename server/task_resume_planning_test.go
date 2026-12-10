@@ -3,12 +3,39 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
+
+// Approving an agent-suggested target must wake a planner that parked after
+// sandbox egress denied the unapproved scope.
+func TestTaskScopeApprovalResumesPlanning(t *testing.T) {
+	g := newGateServer(t)
+	task := g.newTask(t, db.TaskCreateOptions{})
+	if err := g.m.SetTaskStatus(task.ID, "running"); err != nil {
+		t.Fatal(err)
+	}
+	tid, _ := strconv.ParseInt(task.ID, 10, 64)
+	if _, err := g.m.Assets().AddAgentScope(tid, "subdomain", "example.test", "candidate target", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	seedNeedsAttention(t, g, task)
+
+	code, body := g.do(t, http.MethodPost, "/api/tasks/"+task.ID+"/scope", `{"kind":"subdomain","value":"example.test"}`)
+	if code != http.StatusOK || body["approved_by_operator"] != true {
+		t.Fatalf("scope approval: %d %v", code, body)
+	}
+	if n := planningRows(t, g, task); n != 0 {
+		t.Fatalf("planner_progress rows=%d after scope approval, want 0", n)
+	}
+	if task.planResets.Load() == 0 {
+		t.Fatal("scope approval did not wake planning")
+	}
+}
 
 // planningRows counts the task's planner_progress rows.
 func planningRows(t *testing.T, g *gateServer, task *Task) int {
